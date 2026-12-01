@@ -35,4 +35,4 @@ Faults (stuck valve, stuck heater, leak, sensor override) are injected through t
 
 Automated run (CODESYS): 2026-12-01, `codesys/run.ps1`, see CODESYS_OQ_results.md.
 
-Executed by: ______________  Date: ______________  Reviewed by: ______________
+Executed by: kartz404 (automated run, `codesys/run.ps1`)  Date: 2026-12-01  Reviewed by: N/A – portfolio project, no independent review
