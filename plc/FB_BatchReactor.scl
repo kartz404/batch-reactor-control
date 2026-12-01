@@ -5,6 +5,8 @@
 //         TIA Portal - see docs/TIA_Portal_Setup.md for the verification steps.
 //         Pre-compile review (no TIA available): SHL shift count made an explicit
 //         INT_TO_UINT conversion. Compile result still to be recorded.
+//         Secondary deliverable: the tested PLC implementation is the CODESYS
+//         port, codesys/src/FB_BatchReactor.st (17/17 OQ on the runtime).
 // Call from OB30 (cyclic interrupt) with a fixed 100 ms cycle time.
 // =============================================================================
 FUNCTION_BLOCK "FB_BatchReactor"

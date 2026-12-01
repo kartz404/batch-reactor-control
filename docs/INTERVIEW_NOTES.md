@@ -33,8 +33,9 @@ an Ack at 90 degC (refused) and again below the limit (accepted).
 It proves that the logic does what the FS says, under the listed normal and fault cases, against a simple plant model,
 and it traces every test back to a URS requirement. It does not prove that the model matches a real vessel, that the
 I/O wiring or scaling is right, that the E-stop circuit is safe (a real E-stop is hard-wired and safety-rated, the PLC only
-sees its status), or anything about cases that were not tested. Until the PLCSIM column is filled in, the evidence for the SCL is a run of the SCL text in a software interpreter
-(`SCL_cross_check.md`), not on a Siemens CPU.
+sees its status), or anything about cases that were not tested. The PLC evidence is the CODESYS runtime in simulation mode
+(`CODESYS_OQ_results.md`): a real IEC 61131-3 compiler and runtime, but on a PC with a simulated plant, so scan-time jitter and
+real I/O are not covered. The Siemens SCL version has only been run in a software interpreter (`SCL_cross_check.md`), not on a Siemens CPU.
 
 Planting bugs showed a concrete limit: if the heater interlock threshold is weakened from 20 % to 10 %, no test fails, because
 the sequence never asks for heat below 20 % (alarm A07 trips first). The interlock is a backstop for future mistakes, and
@@ -45,9 +46,23 @@ OQ-14 now checks every scan.
 ## The first PI tuning
 The first gains gave 6.8 degC of overshoot over the 60 degC setpoint, which the tests exposed. The PI was retuned to the
 current Kp = 6.0, Ki = 0.05; the reference model's nominal batch now peaks at 59.9 degC (`docs/OQ_results.md`, OQ-01).
-<!-- TODO (author): add the original gains here from your own notes; they are not recorded anywhere in the repo. -->
+<!-- TODO: add the original gains. -->
 
 ## A bug the tests found late
 An E-stop pressed during a FAULT, followed by the reset, used to go straight to IDLE and leave the old alarm word latched.
 The next, unrelated fault then showed the wrong first-out. The fix: the reset from ESTOP goes back to FAULT while alarms are
 latched, so they go through the normal reset rules. OQ-17 covers it, in both the Python model and the SCL.
+
+## Why CODESYS, and what changed in the port from SCL
+TIA Portal needs a licence; CODESYS is free and is a full IEC 61131-3 environment, so the PLC implementation was done there.
+SCL and ST are close, and the port changed only syntax: no `#` before local names, `SHL(DWORD#1, INT_TO_BYTE(i - 1))`
+instead of `SHL(IN := DW#16#1, N := ...)`, and `LIMIT(0.0, u, 100.0)`. One output was added, `Integ`, so OQ-16 can read
+the integrator from outside the block. In the test program a variable called `r` had to be renamed because `R` and `S` are
+reserved in CODESYS ST (reset/set operators). Otherwise the sequence, alarm and PI logic is the same statement for statement. That is checked rather than assumed: the same 17 scenarios
+give the same values on the runtime as in Python (OQ-01 peak 59.92 degC, 220.3 s).
+
+## How the OQ runs on the PLC
+`PRG_OQ` holds 17 separate controller, plant and test-rig instances and steps each scenario scan by scan with a 0.1 s cycle time.
+The scenarios are deterministic, so they can run faster than real time. `codesys/build_and_test.py` runs inside CODESYS's script
+engine: it creates the project, imports the sources, builds, logs in to the simulation runtime, starts it, and reads the pass flags
+and values back. The HMI program `PLC_PRG` is separate and runs in a 100 ms task, so the operator screen behaves in real time.

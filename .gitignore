@@ -1,5 +1,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-# Private project brief for Claude Code: contains personal details, keep out of the public repo
-CLAUDE.md
+# CODESYS: per-user options, build caches and run output (BatchReactor.project itself is kept so it can be opened directly)
+*.opt
+*.precompilecache
+*.bootinfo
+*.bootinfo_guids
+*.compileinfo
+codesys/out/
