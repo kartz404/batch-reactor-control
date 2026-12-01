@@ -1,0 +1,61 @@
+// =============================================================================
+// OB30 - cyclic interrupt, 100 ms. Runs one controller scan, then one plant step,
+// exactly like Rig.scan() in sim/oq_scenarios.py:
+//   1. take the sensor readings (with fault overrides)
+//   2. call FB_BatchReactor with those readings
+//   3. step the plant with the controller outputs
+//   4. update the OQ test log
+// The 100 ms cycle time itself is set in the OB properties (Cyclic interrupt ->
+// Cycle time = 100000 us). If "Generate blocks from source" does not create the OB,
+// add OB30 by hand (Add new block -> Organization block -> Cyclic interrupt, SCL)
+// and paste everything between BEGIN and END_ORGANIZATION_BLOCK.
+// =============================================================================
+ORGANIZATION_BLOCK "OB30_Cyclic100ms"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+BEGIN
+    // ---- 1. sensor readings (override = simulated broken transmitter) ----
+    IF "DB_Plant".Plant.LevelOverrideEn THEN
+        "DB_Plant".LevelReading := "DB_Plant".Plant.LevelOverride;
+    ELSE
+        "DB_Plant".LevelReading := "DB_Plant".Plant.Level;
+    END_IF;
+    IF "DB_Plant".Plant.TempOverrideEn THEN
+        "DB_Plant".TempReading := "DB_Plant".Plant.TempOverride;
+    ELSE
+        "DB_Plant".TempReading := "DB_Plant".Plant.Temp;
+    END_IF;
+
+    // ---- 2. controller scan ----------------------------------------------
+    // Parameters (TempSp, Kp, THeatMax ...) keep their defaults; change them in
+    // iDB_Reactor from a watch table when a test needs it (OQ-16: THeatMax).
+    "iDB_Reactor"(StartPb   := "DB_Hmi".StartPb,
+                  StopPb    := "DB_Hmi".StopPb,
+                  EStopOk   := "DB_Hmi".EStopOk,
+                  AckPb     := "DB_Hmi".AckPb,
+                  Level     := "DB_Plant".LevelReading,
+                  Temp      := "DB_Plant".TempReading,
+                  CycleTime := 0.1);
+
+    // ---- 3. plant step ---------------------------------------------------
+    "FC_PlantModel"(VIn       := "iDB_Reactor".VIn,
+                    VOut      := "iDB_Reactor".VOut,
+                    HeaterPct := "iDB_Reactor".HeaterPct,
+                    CycleTime := 0.1,
+                    Plant     := "DB_Plant".Plant);
+
+    // ---- 4. OQ test log (same checks as oq01, oq02, oq04 in Python) ------
+    IF "DB_Plant".Plant.Temp > "DB_Plant".PeakTemp THEN
+        "DB_Plant".PeakTemp := "DB_Plant".Plant.Temp;
+    END_IF;
+    IF "iDB_Reactor".State = 30 THEN
+        "DB_Plant".HoldSeconds := "DB_Plant".HoldSeconds + 0.1;
+    END_IF;
+    IF ("DB_Plant".LevelReading < 20.0) AND ("iDB_Reactor".HeaterPct > 0.0) THEN
+        "DB_Plant".HeaterViol := "DB_Plant".HeaterViol + 1;
+    END_IF;
+    IF ("DB_Plant".LevelReading < 15.0) AND "iDB_Reactor".Agitator THEN
+        "DB_Plant".AgitViol := "DB_Plant".AgitViol + 1;
+    END_IF;
+END_ORGANIZATION_BLOCK

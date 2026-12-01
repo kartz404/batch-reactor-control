@@ -1,0 +1,239 @@
+// =============================================================================
+// FB_BatchReactor - batch heating sequence for a single jacketed vessel
+// Target: Siemens S7-1500 / S7-1200 (TIA Portal, SCL). Port of sim/controller.py.
+// STATUS: written to mirror the Python reference model. NOT YET COMPILED in
+//         TIA Portal - see docs/TIA_Portal_Setup.md for the verification steps.
+//         Pre-compile review (no TIA available): SHL shift count made an explicit
+//         INT_TO_UINT conversion. Compile result still to be recorded.
+// Call from OB30 (cyclic interrupt) with a fixed 100 ms cycle time.
+// =============================================================================
+FUNCTION_BLOCK "FB_BatchReactor"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+
+VAR_INPUT
+    StartPb      : Bool;     // momentary push button (edge detected)
+    StopPb       : Bool;     // momentary push button (controlled stop)
+    EStopOk      : Bool;     // hard-wired NC contact: TRUE = healthy
+    AckPb        : Bool;     // alarm / E-stop reset (edge detected)
+    Level        : Real;     // % scaled, 0..100
+    Temp         : Real;     // degC scaled
+    CycleTime    : Real := 0.1;   // s, must equal the OB30 cycle time
+    // ---- parameters (HMI-adjustable in a real project) ----
+    LvlFillTarget : Real := 80.0;
+    LvlDrainLow   : Real := 5.0;
+    LvlMinHeat    : Real := 20.0;
+    LvlMinAgit    : Real := 15.0;
+    LvlHH         : Real := 95.0;
+    TempSp        : Real := 60.0;
+    TempBand      : Real := 2.0;
+    TempHi        : Real := 75.0;
+    HoldTime      : Real := 30.0;
+    TFillMax      : Real := 120.0;
+    THeatMax      : Real := 300.0;
+    TDrainMax     : Real := 120.0;
+    Kp            : Real := 6.0;
+    Ki            : Real := 0.05;
+END_VAR
+
+VAR_OUTPUT
+    VIn          : Bool;     // inlet valve
+    VOut         : Bool;     // outlet valve
+    Agitator     : Bool;
+    HeaterPct    : Real;     // 0..100 %
+    Horn         : Bool;
+    State        : Int;      // 0 IDLE, 10 FILL, 20 HEAT, 30 HOLD, 40 DRAIN, 90 FAULT, 99 ESTOP
+    AlarmWord    : DWord;    // bit n-1 = alarm n (latched)
+    FirstOut     : Int;      // first alarm of the current fault (0 = none)
+    BatchCount   : DInt;
+END_VAR
+
+VAR
+    stateTime  : Real;
+    integ      : Real;
+    startPrev  : Bool;
+    ackPrev    : Bool;
+    startEdge  : Bool;
+    ackEdge    : Bool;
+    activeCnt  : Int;
+    active     : Array[1..7] of Bool;
+    sensorBad  : Bool;
+    err        : Real;
+    u          : Real;
+    uSat       : Real;
+    i          : Int;
+END_VAR
+
+VAR CONSTANT
+    S_IDLE  : Int := 0;
+    S_FILL  : Int := 10;
+    S_HEAT  : Int := 20;
+    S_HOLD  : Int := 30;
+    S_DRAIN : Int := 40;
+    S_FAULT : Int := 90;
+    S_ESTOP : Int := 99;
+    LVL_LO_VALID  : Real := -2.0;
+    LVL_HI_VALID  : Real := 102.0;
+    TEMP_LO_VALID : Real := -5.0;
+    TEMP_HI_VALID : Real := 110.0;
+END_VAR
+
+BEGIN
+    // ---- edges and state timer ------------------------------------------
+    #startEdge := #StartPb AND NOT #startPrev;
+    #ackEdge   := #AckPb   AND NOT #ackPrev;
+    #startPrev := #StartPb;
+    #ackPrev   := #AckPb;
+    #stateTime := #stateTime + #CycleTime;
+
+    // ---- emergency stop: highest priority --------------------------------
+    IF NOT #EStopOk THEN
+        IF #State <> #S_ESTOP THEN
+            #State := #S_ESTOP;
+            #stateTime := 0.0;
+        END_IF;
+        #VIn := FALSE; #VOut := FALSE; #Agitator := FALSE; #HeaterPct := 0.0; #Horn := FALSE;
+        RETURN;
+    END_IF;
+    IF #State = #S_ESTOP THEN
+        IF #ackEdge THEN
+            // Alarms latched before the E-stop must still go through the normal
+            // alarm reset (refused while the cause is present), so return to FAULT.
+            IF #AlarmWord <> DW#16#0 THEN
+                #State := #S_FAULT;
+            ELSE
+                #State := #S_IDLE;
+            END_IF;
+            #stateTime := 0.0;
+        END_IF;
+        #VIn := FALSE; #VOut := FALSE; #Agitator := FALSE; #HeaterPct := 0.0;
+        RETURN;
+    END_IF;
+
+    // ---- alarm detection -------------------------------------------------
+    FOR #i := 1 TO 7 DO
+        #active[#i] := FALSE;
+    END_FOR;
+
+    #sensorBad := (#Level < #LVL_LO_VALID) OR (#Level > #LVL_HI_VALID)
+                  OR (#Temp < #TEMP_LO_VALID) OR (#Temp > #TEMP_HI_VALID);
+    IF #sensorBad THEN
+        #active[1] := TRUE;                       // A01 sensor fault (untrusted readings: no other alarms)
+    ELSE
+        #active[2] := #Level >= #LvlHH;           // A02 high-high level
+        #active[3] := #Temp  >= #TempHi;          // A03 over-temperature
+        #active[4] := (#State = #S_FILL)  AND (#stateTime >= #TFillMax);    // A04 fill timeout
+        #active[5] := (#State = #S_HEAT)  AND (#stateTime >= #THeatMax);    // A05 heat-up timeout
+        #active[6] := (#State = #S_DRAIN) AND (#stateTime >= #TDrainMax);   // A06 drain timeout
+        #active[7] := ((#State = #S_HEAT) OR (#State = #S_HOLD)) AND (#Level < #LvlMinHeat); // A07 low level
+    END_IF;
+
+    #activeCnt := 0;
+    FOR #i := 1 TO 7 DO
+        IF #active[#i] THEN
+            #activeCnt := #activeCnt + 1;
+        END_IF;
+    END_FOR;
+
+    IF #activeCnt > 0 THEN
+        IF #State <> #S_FAULT THEN
+            IF #AlarmWord = DW#16#0 THEN
+                FOR #i := 1 TO 7 DO               // first-out = lowest alarm number active this scan
+                    IF #active[#i] AND #FirstOut = 0 THEN
+                        #FirstOut := #i;
+                    END_IF;
+                END_FOR;
+            END_IF;
+            #State := #S_FAULT;
+            #stateTime := 0.0;
+        END_IF;
+        FOR #i := 1 TO 7 DO
+            IF #active[#i] THEN
+                // SHL's N input is unsigned (USInt/UInt/UDInt); #i is a signed Int, so convert
+                // explicitly instead of relying on an implicit Int -> UInt conversion.
+                #AlarmWord := #AlarmWord OR SHL(IN := DW#16#1, N := INT_TO_UINT(#i - 1));
+            END_IF;
+        END_FOR;
+    END_IF;
+
+    // ---- fault state -----------------------------------------------------
+    IF #State = #S_FAULT THEN
+        #VIn := FALSE; #VOut := FALSE; #Agitator := FALSE; #HeaterPct := 0.0;
+        #Horn := TRUE;
+        IF #ackEdge AND (#activeCnt = 0) THEN     // reset only when the cause has cleared
+            #AlarmWord := DW#16#0;
+            #FirstOut := 0;
+            #Horn := FALSE;
+            #State := #S_IDLE;
+            #stateTime := 0.0;
+        END_IF;
+        RETURN;
+    END_IF;
+
+    // ---- operator stop: controlled stop to IDLE --------------------------
+    IF #StopPb AND ((#State = #S_FILL) OR (#State = #S_HEAT) OR (#State = #S_HOLD) OR (#State = #S_DRAIN)) THEN
+        #State := #S_IDLE;
+        #stateTime := 0.0;
+    END_IF;
+
+    // ---- sequence --------------------------------------------------------
+    #VIn := FALSE; #VOut := FALSE; #HeaterPct := 0.0;
+
+    IF #State = #S_IDLE THEN
+        IF #startEdge THEN
+            #State := #S_FILL;
+            #stateTime := 0.0;
+        END_IF;
+    END_IF;
+
+    IF #State = #S_FILL THEN
+        #VIn := TRUE;
+        IF #Level >= #LvlFillTarget THEN
+            #VIn := FALSE;
+            #State := #S_HEAT;
+            #stateTime := 0.0;
+            #integ := 0.0;
+        END_IF;
+    END_IF;
+
+    IF #State = #S_HEAT THEN
+        IF #Temp >= #TempSp - #TempBand THEN
+            #State := #S_HOLD;
+            #stateTime := 0.0;
+        END_IF;
+    END_IF;
+
+    IF (#State = #S_HEAT) OR (#State = #S_HOLD) THEN
+        #err := #TempSp - #Temp;
+        #u := #Kp * #err + #integ;
+        #uSat := LIMIT(MN := 0.0, IN := #u, MX := 100.0);
+        IF #u = #uSat THEN                         // conditional anti-windup
+            #integ := #integ + #Ki * #err * #CycleTime;
+        END_IF;
+        #HeaterPct := #uSat;
+        IF (#State = #S_HOLD) AND (#stateTime >= #HoldTime) THEN
+            #State := #S_DRAIN;
+            #stateTime := 0.0;
+            #HeaterPct := 0.0;
+        END_IF;
+    END_IF;
+
+    IF #State = #S_DRAIN THEN
+        #VOut := TRUE;
+        #HeaterPct := 0.0;
+        IF #Level <= #LvlDrainLow THEN
+            #VOut := FALSE;
+            #BatchCount := #BatchCount + 1;
+            #State := #S_IDLE;
+            #stateTime := 0.0;
+        END_IF;
+    END_IF;
+
+    // ---- equipment interlocks (applied last: no state can bypass them) ---
+    #Agitator := ((#State = #S_FILL) OR (#State = #S_HEAT) OR (#State = #S_HOLD) OR (#State = #S_DRAIN))
+                 AND (#Level >= #LvlMinAgit);
+    IF (#Level < #LvlMinHeat) OR (NOT #Agitator) THEN
+        #HeaterPct := 0.0;
+    END_IF;
+    #Horn := FALSE;
+END_FUNCTION_BLOCK

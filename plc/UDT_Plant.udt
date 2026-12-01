@@ -1,0 +1,27 @@
+// =============================================================================
+// UDT_Plant - state and parameters of the simulated vessel (PLCSIM only).
+// Field-for-field copy of the Plant dataclass in sim/plant.py. The Python
+// "None" sensor overrides become an enable bit plus a value.
+// Import order: UDT_Plant.udt, FB_BatchReactor.scl, FC_PlantModel.scl,
+//               DB_Sim.db, OB30_Cyclic100ms.scl.
+// =============================================================================
+TYPE "UDT_Plant"
+VERSION : 0.1
+   STRUCT
+      Level           : Real := 0.0;     // % vessel contents
+      Temp            : Real := 20.0;    // degC
+      TAmb            : Real := 20.0;    // degC ambient
+      QIn             : Real := 1.0;     // %/s with inlet valve open
+      QOut            : Real := 1.5;     // %/s with outlet valve open
+      Leak            : Real := 0.0;     // %/s unplanned loss
+      HeaterKw        : Real := 100.0;   // heat input at 100 % output
+      Loss            : Real := 0.3;     // heat loss coefficient to ambient
+      // ---- fault injection (set from a watch table) ----
+      VInStuckOpen    : Bool := FALSE;
+      HeaterStuckOn   : Bool := FALSE;
+      LevelOverrideEn : Bool := FALSE;
+      LevelOverride   : Real := 0.0;
+      TempOverrideEn  : Bool := FALSE;
+      TempOverride    : Real := 0.0;
+   END_STRUCT;
+END_TYPE

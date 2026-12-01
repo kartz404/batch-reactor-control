@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# Private project brief for Claude Code: contains personal details, keep out of the public repo
+CLAUDE.md

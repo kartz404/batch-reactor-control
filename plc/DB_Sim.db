@@ -1,0 +1,45 @@
+// =============================================================================
+// Global data blocks for the PLCSIM test set-up.
+//   DB_Plant    - simulated vessel, sensor readings and OQ test log
+//   DB_Hmi      - operator commands (written by WinCC buttons or a watch table)
+//   iDB_Reactor - instance DB of FB_BatchReactor
+// All non-retain: a PLCSIM STOP -> RUN restores every start value, which is how
+// the controller and plant are reset between OQ tests.
+// =============================================================================
+DATA_BLOCK "DB_Plant"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+   VAR
+      Plant         : "UDT_Plant";
+      LevelReading  : Real := 0.0;   // value the controller sees this scan
+      TempReading   : Real := 20.0;
+      // ---- OQ test log (instrumentation, not control logic) ----
+      PeakTemp      : Real := 0.0;   // OQ-01: highest plant temperature
+      HoldSeconds   : Real := 0.0;   // OQ-02: time spent in HOLD (state 30)
+      HeaterViol    : DInt := 0;     // OQ-04: scans with heater on and level < 20 %
+      AgitViol      : DInt := 0;     // OQ-04: scans with agitator on and level < 15 %
+   END_VAR
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK "DB_Hmi"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+   VAR
+      StartPb : Bool := FALSE;   // momentary
+      StopPb  : Bool := FALSE;   // momentary
+      AckPb   : Bool := FALSE;   // momentary
+      EStopOk : Bool := TRUE;    // simulated NC contact: TRUE = healthy
+   END_VAR
+BEGIN
+END_DATA_BLOCK
+
+DATA_BLOCK "iDB_Reactor"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"FB_BatchReactor"
+BEGIN
+END_DATA_BLOCK
